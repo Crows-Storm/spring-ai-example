@@ -1,0 +1,31 @@
+server:
+  port: 8080
+
+spring:
+  docker:
+    compose:
+      enabled: false
+  application:
+    name: spring-ai-example
+  ai:
+    deepseek:
+      #      base-url: ${API_KEY_BASE_URL}
+      #      api-key: ${OPENAI_API_KEY}
+      api-key: aString
+      chat:
+        model: deepseek-flash # default model
+#    openai:
+#      api-key: ${OPENAI_API_KEY}
+#      chat:
+#        options:
+#          model: gpt-4o-mini
+#    ollama:
+#      base-url: http://localhost:11434
+#      chat:
+#        options:
+#          model: qwen2.5:7b
+
+agent:
+  repo-root: /data/sandbox/repo            # Sandbox repository root directory
+#  pending-ttl-minutes: 300                  # wita confirm out-time
+
