@@ -2,19 +2,23 @@ package com.crow.example.domain.chat.service;
 
 import com.crow.example.common.decorator.ChatResult;
 import com.crow.example.common.decorator.MultiProviderModelRouter;
+import com.crow.example.common.domain.chat.WorkSpace;
+import com.crow.example.domain.chat.PausedState;
+import com.crow.example.domain.chat.infrastructure.PauseStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.*;
-import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.advisor.SessionAdvisors;
-import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
+import java.util.*;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -22,19 +26,19 @@ import java.util.List;
 public class AgentService {
 
     private final ToolCallingManager toolCallingManager;
-    private final GitToolService gitTools;
-    private final SessionService sessionService;
+    private final DefaultToolService toolService;
+    private final PauseStore pauseStore;
     private final MultiProviderModelRouter modelRouter;
 
-    public ChatResult fastChat(String sID, String model, String message) {
+    public ChatResult fastChat(String sessionID, String model, String message) {
 
         ChatClient.CallResponseSpec responseSpec = modelRouter.getChatClient(model).prompt()
                 // NOTE: store a conversation need save by sessionService
-                .advisors(SessionAdvisors.session(sID))
+                .advisors(SessionAdvisors.session(sessionID))
                 .user(message)
                 .call();
         if (responseSpec == null) {
-            return ChatResult.nothing();
+            return new ChatResult.Answer(sessionID, "");
         }
         ChatResponse chatResponse = responseSpec.chatResponse();
 
@@ -46,72 +50,124 @@ public class AgentService {
         // wait decision key list（common is tool call id）
         List<String> options = ToolCallDecisions.awaitingDecision(chatResponse);
 
-        return ChatResult.answer(sID, responseSpec.content(), ToolCallDecisions.isAwaitingDecision(chatResponse), options);
+        return new ChatResult.Answer(sessionID, responseSpec.content());
     }
 
-    public String deepChat(String sID, String model, String message) {
+    public String deepChat(String sessionID, String model, String message) {
         return modelRouter.getChatClient(model).prompt()
                 .user(message)
-                .advisors(SessionAdvisors.session(sID))
+                .advisors(SessionAdvisors.session(sessionID))
                 .call()
                 .content();
     }
 
-    public ChatResult handle(String sID, String model, String userPrompt) {
+    public ChatResult handle(String sessionID, String model, String userPrompt, WorkSpace workSpace) {
         var chatClient = modelRouter.getChatClient(model);
+        Set<String> available = toolService.availableToolNames(new ToolContext(sessionID, null, null));
+        List<ToolCallback> initialTools = toolService.resolve(available);
+
         ChatResponse reply = chatClient.prompt()
                 .user(userPrompt)
-                // create a conversation id and send to LLM
-                .advisors(SessionAdvisors.session(sID))
-                .call()
-                .chatResponse();
+                .user(workSpace.path())
+                .advisors(SessionAdvisors.session(sessionID))
+                .options(ToolCallingChatOptions.builder().toolCallbacks(initialTools))
+                .call().chatResponse();
 
         List<String> awaiting = ToolCallDecisions.awaitingDecision(reply);
+
+        // just Q&A
         if (awaiting.isEmpty()) {
-            log.debug(reply.getResult().getOutput().getText());
-            return ChatResult.nothing();
+            return new ChatResult.Answer(sessionID, reply.getResult().getOutput().getText());
         }
 
-        // Show pending git operations and ask for permission
-        log.debug("=== Git operations awaiting confirmation ===");
-        for (AssistantMessage.ToolCall call : reply.getResult().getOutput().getToolCalls()) {
-            if (awaiting.contains(call.id())) {
-                log.debug("Tool: {}, args: {}", call.name(), call.arguments());
-            }
-        }
+        // call PendingApproval
+        List<String> allKeys = ToolCallDecisions.toolCallKeys(reply.getResult().getOutput());
+        List<ChatResult.PendingCall> pendingCalls = allKeys.stream()
+                .map(key -> {
+                    var call = reply.getResult().getOutput().getToolCalls().stream()
+                            .filter(c -> c.id().equals(key)).findFirst().orElseThrow();
+                    return new ChatResult.PendingCall(key, call.name(), call.arguments(),
+                            awaiting.contains(key));
+                }).toList();
 
-        boolean allowed = askUserPermission();
+        String pauseId = UUID.randomUUID().toString();
 
-        ToolCallDecisions decisions = allowed
-                ? ToolCallDecisions.of(ToolCallDecision.allow(awaiting.get(0)))
-                : ToolCallDecisions.of(ToolCallDecision.deny(awaiting.get(0), "User denied the git operation."));
+        pauseStore.save(new PausedState(pauseId, sessionID, model, reply, allKeys));
 
-        Prompt originalPrompt = new Prompt(
-                List.of(),
-                ToolCallingChatOptions.builder()
-                        .toolCallbacks(ToolCallbacks.from(gitTools))
-                        .build());
-
-        ToolExecutionResult result =
-                toolCallingManager.executeToolCalls(originalPrompt, reply, decisions);
-
-        ChatClient.CallResponseSpec responseSpec = chatClient.prompt()
-                .messages(result.conversationHistory())
-                .call();
-
-        ChatResponse chatResponse = responseSpec.chatResponse();
-
-        String finalAnswer = responseSpec.content();
-
-        log.debug("Final answer:\n {}", finalAnswer);
-
-        List<String> options = ToolCallDecisions.awaitingDecision(chatResponse);
-
-        return ChatResult.answer(sID, finalAnswer, ToolCallDecisions.isAwaitingDecision(chatResponse), options);
+        return new ChatResult.PendingApproval(sessionID, pauseId, pendingCalls);
     }
 
-    private boolean askUserPermission() {
-        System.out.print("Allow this git operation? (yes/no): ");
-        return "yes".equalsIgnoreCase(new java.util.Scanner(System.in).nextLine().trim());
+    public ChatResult resume(String sessionID, String model, String pauseId,
+                             Map<String, Boolean> userDecisions) {
+        PausedState paused = pauseStore.load(pauseId, sessionID).orElse(null);
+
+        if (paused == null) {
+            return new ChatResult.Answer(sessionID, "About pauseId = " + pauseId + " the resume is error, Place check it!");
+        }
+
+        var chatClient = modelRouter.getChatClient(model);
+
+        List<ToolCallDecision> decisions = new ArrayList<>();
+        for (String key : paused.allKeys()) {
+            if (Boolean.TRUE.equals(userDecisions.get(key))) {
+                decisions.add(ToolCallDecision.allow(key));
+            } else {
+                decisions.add(ToolCallDecision.deny(key, "User denied the operation."));
+            }
+        }
+        Set<String> requestedNames = paused.reply().getResult().getOutput()
+                .getToolCalls().stream().map(AssistantMessage.ToolCall::name)
+                .collect(Collectors.toSet());
+        List<ToolCallback> neededTools = toolService.resolve(requestedNames);
+
+        Prompt toolPrompt = new Prompt(List.of(),
+                ToolCallingChatOptions.builder().toolCallbacks(neededTools).build());
+
+        ToolExecutionResult result = toolCallingManager.executeToolCalls(
+                toolPrompt, paused.reply(),
+                ToolCallDecisions.of(decisions.toArray(new ToolCallDecision[0])));
+
+        List<Message> newMessages = result.conversationHistory()
+                .subList(result.conversationHistory().size() - 1,
+                        result.conversationHistory().size());
+
+        ChatResponse finalResponse = chatClient.prompt()
+                .messages(newMessages)
+                .advisors(SessionAdvisors.session(sessionID))
+                .call().chatResponse();
+
+        pauseStore.remove(pauseId);
+
+        List<String> newAwaiting = ToolCallDecisions.awaitingDecision(finalResponse);
+        // has new pause option?
+        if (!newAwaiting.isEmpty()) {
+            String newPauseId = UUID.randomUUID().toString();
+
+            pauseStore.save(new PausedState(pauseId, sessionID, model, finalResponse, ToolCallDecisions.toolCallKeys(finalResponse.getResult().getOutput())));
+
+            // return new pending approval
+            return new ChatResult.PendingApproval(sessionID, newPauseId, buildPendingCalls(finalResponse, newAwaiting));
+        }
+
+        return new ChatResult.Answer(sessionID, finalResponse.getResult().getOutput().getText());
+    }
+
+    private List<ChatResult.PendingCall> buildPendingCalls(ChatResponse response, List<String> awaiting) {
+        AssistantMessage output = response.getResult().getOutput();
+        List<AssistantMessage.ToolCall> toolCalls = output.getToolCalls();
+        List<String> allKeys = ToolCallDecisions.toolCallKeys(output);
+
+        List<ChatResult.PendingCall> result = new ArrayList<>(toolCalls.size());
+        for (int i = 0; i < toolCalls.size(); i++) {
+            String key = i < allKeys.size() ? allKeys.get(i) : "#" + i;
+            AssistantMessage.ToolCall call = toolCalls.get(i);
+            result.add(new ChatResult.PendingCall(
+                    key,
+                    call.name(),
+                    call.arguments(),
+                    awaiting.contains(key)
+            ));
+        }
+        return result;
     }
 }

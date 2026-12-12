@@ -23,7 +23,6 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class GitToolService {
 
-
     /**
      * Absolute path to the git executable.
      * Defaults to "git", which relies on the system PATH.

@@ -1,0 +1,414 @@
+openapi: 3.1.0
+info:
+  title: OpenAPI definition
+  version: v0
+servers:
+  - url: http://localhost:8080
+    description: Generated server url
+tags:
+  - name: Chat
+    description: Agent multi-turn chat and conversation workflow APIs
+paths:
+  /chat:
+    post:
+      tags:
+        - Chat
+      summary: Send a message (multi-turn chat)
+      description: Runs a multi-turn chat based on the given sessionID. The response
+        is either a final Answer or a PendingApproval that requires user
+        confirmation; the latter must be continued via /chat/approve.
+      operationId: chat
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+        required: true
+      responses:
+        "200":
+          description: Chat result (Answer or PendingApproval)
+          content:
+            "*/*":
+              schema:
+                $ref: "#/components/schemas/ChatResult"
+        "400":
+          description: Invalid request parameters
+  /chat/stream:
+    post:
+      tags:
+        - Chat
+      summary: Streaming chat (Server-Sent Events)
+      description: Pushes incremental Agent thoughts / answers via SSE. Clients can
+        consume it with EventSource or fetch-stream.
+      operationId: stream
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+        required: true
+      responses:
+        "200":
+          description: SSE event stream
+          content:
+            text/event-stream: {}
+  /chat/new/work-flow:
+    post:
+      tags:
+        - Chat
+      summary: Create an Agent workflow
+      description: Registers a workflow definition that the Agent can execute step by step.
+      operationId: newWorkFlow
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: string
+            examples:
+              workflowSample:
+                description: workflowSample
+                value:
+                  name: login-sms
+                  steps:
+                    - tool: readFile
+                      args:
+                        path: AuthConfig.java
+                    - tool: applyPatch
+                      args:
+                        file: AuthConfig.java
+        required: true
+      responses:
+        "200":
+          description: Whether the workflow was registered
+          content:
+            "*/*":
+              schema:
+                type: boolean
+  /chat/fast:
+    post:
+      tags:
+        - Chat
+      summary: Fast chat
+      description: Single-turn fast chat without tool-call confirmation. If sessionID
+        is empty, a new session is created automatically.
+      operationId: fastChat
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+        required: true
+      responses:
+        "200":
+          description: Chat result
+          content:
+            "*/*":
+              schema:
+                $ref: "#/components/schemas/ChatResult"
+        "400":
+          description: Invalid request parameters
+  /chat/approve:
+    post:
+      tags:
+        - Chat
+      summary: Approve / reject Agent's pending operations
+      description: Decide on each call contained in a PendingApproval returned by
+        /chat, then let the Agent continue execution or skip the calls.
+      operationId: approve
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveRequest"
+        required: true
+      responses:
+        "200":
+          description: Result after resuming execution
+          content:
+            "*/*":
+              schema:
+                $ref: "#/components/schemas/ChatResult"
+        "404":
+          description: pauseId does not exist or has expired
+  /chat/new:
+    get:
+      tags:
+        - Chat
+      summary: Create a new chat session
+      description: Call this endpoint before opening a chat to obtain a sessionId
+        (ConversationID), which is used for subsequent multi-turn and continuous
+        conversations.
+      operationId: newChat
+      responses:
+        "200":
+          description: The newly created session ID
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: 8b2f5b5e-9a71-4d5b-9c39-1a6f6f0f5f3b
+components:
+  schemas:
+    ChatRequest:
+      type: object
+      description: Chat request body
+      properties:
+        model:
+          type: string
+          description: Name of the model to use
+          example: gpt-4o-mini
+        userPrompt:
+          type: string
+          description: User-provided prompt
+          example: Help me implement a login feature using SMS verification codes
+        sessionID:
+          type:
+            - string
+            - "null"
+          description: Session ID; if left empty, the server will automatically create one
+          example: 8b2f5b5e-9a71-4d5b-9c39-1a6f6f0f5f3b
+        workspace:
+          type: "null"
+          $ref: "#/components/schemas/WorkSpace"
+          description: Workspace context (optional)
+      required:
+        - model
+        - userPrompt
+    WorkSpace:
+      type: object
+      properties:
+        path:
+          type: object
+          properties:
+            absolute:
+              type: boolean
+            parent:
+              type: object
+              properties:
+                absolute:
+                  type: boolean
+                root:
+                  type: object
+                  properties:
+                    absolute:
+                      type: boolean
+                    fileName:
+                      type: object
+                      properties:
+                        absolute:
+                          type: boolean
+                        fileSystem:
+                          type: object
+                          properties:
+                            open:
+                              type: boolean
+                            readOnly:
+                              type: boolean
+                            separator:
+                              type: string
+                            rootDirectories: {}
+                            fileStores: {}
+                            userPrincipalLookupService: {}
+                        nameCount:
+                          type: integer
+                          format: int32
+                    fileSystem:
+                      type: object
+                      properties:
+                        open:
+                          type: boolean
+                        readOnly:
+                          type: boolean
+                        separator:
+                          type: string
+                        rootDirectories: {}
+                        fileStores: {}
+                        userPrincipalLookupService: {}
+                    nameCount:
+                      type: integer
+                      format: int32
+                fileName:
+                  type: object
+                  properties:
+                    absolute:
+                      type: boolean
+                    fileSystem:
+                      type: object
+                      properties:
+                        open:
+                          type: boolean
+                        readOnly:
+                          type: boolean
+                        separator:
+                          type: string
+                        rootDirectories: {}
+                        fileStores: {}
+                        userPrincipalLookupService: {}
+                    nameCount:
+                      type: integer
+                      format: int32
+                fileSystem:
+                  type: object
+                  properties:
+                    open:
+                      type: boolean
+                    readOnly:
+                      type: boolean
+                    separator:
+                      type: string
+                    rootDirectories: {}
+                    fileStores: {}
+                    userPrincipalLookupService: {}
+                nameCount:
+                  type: integer
+                  format: int32
+            root:
+              type: object
+              properties:
+                absolute:
+                  type: boolean
+                fileName:
+                  type: object
+                  properties:
+                    absolute:
+                      type: boolean
+                    fileSystem:
+                      type: object
+                      properties:
+                        open:
+                          type: boolean
+                        readOnly:
+                          type: boolean
+                        separator:
+                          type: string
+                        rootDirectories: {}
+                        fileStores: {}
+                        userPrincipalLookupService: {}
+                    nameCount:
+                      type: integer
+                      format: int32
+                fileSystem:
+                  type: object
+                  properties:
+                    open:
+                      type: boolean
+                    readOnly:
+                      type: boolean
+                    separator:
+                      type: string
+                    rootDirectories: {}
+                    fileStores: {}
+                    userPrincipalLookupService: {}
+                nameCount:
+                  type: integer
+                  format: int32
+            fileName:
+              type: object
+              properties:
+                absolute:
+                  type: boolean
+                fileSystem:
+                  type: object
+                  properties:
+                    open:
+                      type: boolean
+                    readOnly:
+                      type: boolean
+                    separator:
+                      type: string
+                    rootDirectories: {}
+                    fileStores: {}
+                    userPrincipalLookupService: {}
+                nameCount:
+                  type: integer
+                  format: int32
+            fileSystem:
+              type: object
+              properties:
+                open:
+                  type: boolean
+                readOnly:
+                  type: boolean
+                separator:
+                  type: string
+                rootDirectories: {}
+                fileStores: {}
+                userPrincipalLookupService: {}
+            nameCount:
+              type: integer
+              format: int32
+    Answer:
+      type: object
+      description: Agent's final answer
+      properties:
+        sessionId:
+          type: string
+          description: Session ID
+        text:
+          type: string
+          description: Answer text
+    ChatResult:
+      description: "Conversation results: Answer=final answer,
+        PendingApproval=operation requiring manual confirmation"
+      oneOf:
+        - $ref: "#/components/schemas/Answer"
+        - $ref: "#/components/schemas/PendingApproval"
+    PendingApproval:
+      type: object
+      description: Agent is paused, waiting for user confirmation of the operation
+      properties:
+        sessionId:
+          type: string
+          description: Session ID
+        pauseId:
+          type: string
+          description: Pause point ID, used to call /chat/approve
+        calls:
+          type: array
+          description: List of tool calls to be confirmed
+          items:
+            $ref: "#/components/schemas/PendingCall"
+    PendingCall:
+      type: object
+      description: Single pending tool call
+      properties:
+        key:
+          type: string
+          description: Decision key, corresponding to the key of ApproveRequest.decisions
+        toolName:
+          type: string
+          description: Tool Name
+        arguments:
+          type: string
+          description: Tool parameters (JSON string)
+        needsConfirmation:
+          type: boolean
+          description: Whether manual confirmation is required
+    ApproveRequest:
+      type: object
+      description: Agent's approval request for the pending operation
+      properties:
+        sessionID:
+          type: string
+          description: Session ID
+          example: 8b2f5b5e-9a71-4d5b-9c39-1a6f6f0f5f3b
+        model:
+          type: string
+          description: model name
+          example: gpt-4o-mini
+        pauseId:
+          type: string
+          description: Pause point ID, from PendingApproval.pauseId
+          example: pause_01HZX...
+        decisions:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: "User decision Map: key is PendingCall.key, value=true means agree,
+            false means reject"
+          example:
+            call_1: true
+            call_2: false
+      required:
+        - pauseId
+        - sessionID

@@ -1,32 +1,37 @@
 package com.crow.example.common.decorator;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.util.List;
 
-public record ChatResult(
-        String sessionID,
+@Schema(
+        name = "ChatResult",
+        description = "Conversation results: Answer=final answer, PendingApproval=operation requiring manual confirmation",
+        oneOf = {ChatResult.Answer.class, ChatResult.PendingApproval.class}
+)
+public sealed interface ChatResult permits ChatResult.Answer, ChatResult.PendingApproval {
 
-        String content,
+//    @Schema(description = "Token usage of this turn")
+//    Usage usage();
 
-        boolean awaitingDecision,
+    @Schema(name = "Answer", description = "Agent's final answer")
+    record Answer(
+            @Schema(description = "Session ID") String sessionId,
+            @Schema(description = "Answer text") String text
+    ) implements ChatResult { }
 
-        List<String> awaitingOptions
-) {
-    public ChatResult(String conversationId, String content) {
-        this(conversationId, content, false, List.of());
-    }
+    @Schema(name = "PendingApproval", description = "Agent is paused, waiting for user confirmation of the operation")
+    record PendingApproval(
+            @Schema(description = "Session ID") String sessionId,
+            @Schema(description = "Pause point ID, used to call /chat/approve") String pauseId,
+            @Schema(description = "List of tool calls to be confirmed") List<PendingCall> calls
+    ) implements ChatResult { }
 
-    public ChatResult() {
-        this(null, null, false, List.of());
-    }
-
-    public static ChatResult answer(String cid,
-                             String content,
-                             boolean awaitingDecision,
-                             List<String> awaitingOptions) {
-        return new ChatResult(cid, content, awaitingDecision, awaitingOptions);
-    }
-
-    public static ChatResult nothing() {
-        return new ChatResult();
-    }
+    @Schema(name = "PendingCall", description = "Single pending tool call")
+    record PendingCall(
+            @Schema(description = "Decision key, corresponding to the key of ApproveRequest.decisions") String key,
+            @Schema(description = "Tool Name") String toolName,
+            @Schema(description = "Tool parameters (JSON string)") String arguments,
+            @Schema(description = "Whether manual confirmation is required") boolean needsConfirmation
+    ) { }
 }
