@@ -10,7 +10,7 @@ import lombok.NoArgsConstructor;
 public enum ModelName {
 
     // deepseek
-    DEEP_SEEK_FLASH("deepseek", "deepseek-v4-flash"),
+    DEEP_SEEK_FLASH("deepseek", "deepseek-flash"),
     DEEP_SEEK_PRO("deepseek", "deepseek-v4-pro");
 
     // other provider claude/openAI/grok...

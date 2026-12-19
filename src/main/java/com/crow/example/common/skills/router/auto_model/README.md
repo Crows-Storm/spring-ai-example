@@ -1,2 +1,0 @@
-# Auto Model Skill
-> Automated skill selection for large language models (LLMs) based on chat attributes, enabling the dynamic choice of an appropriate LLM to handle tasks or conversations ranging from simple to complex.

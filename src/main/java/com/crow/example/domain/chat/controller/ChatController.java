@@ -1,9 +1,8 @@
 package com.crow.example.domain.chat.controller;
 
-import com.crow.example.common.decorator.ApproveRequest;
-import com.crow.example.common.decorator.ChatRequest;
 import com.crow.example.common.decorator.ChatResult;
-import com.crow.example.domain.chat.service.AgentService;
+import com.crow.example.common.decorator.ClientChatRequest;
+import com.crow.example.domain.chat.service.AgentOrchestrator;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
@@ -26,7 +25,7 @@ import java.util.UUID;
 @Tag(name = "Chat", description = "Agent multi-turn chat and conversation workflow APIs")
 public class ChatController {
 
-    private final AgentService agentService;
+    private final AgentOrchestrator agentOrchestrator;
 
     /**
      * Create a new chat session.
@@ -68,10 +67,10 @@ public class ChatController {
             @ApiResponse(responseCode = "400", description = "Invalid request parameters", content = @Content)
     })
     @PostMapping("/fast")
-    public ChatResult fastChat(@RequestBody ChatRequest request) {
-        String sessionId = resolveSessionId(request.sessionID());
+    public ChatResult fastChat(@RequestBody ClientChatRequest.ChatRequest request) {
+        String sessionId = resolveSessionId(request.sessionId());
         log.debug("fastChat sessionId={}, model={}", sessionId, request.model());
-        return agentService.fastChat(sessionId, request.model(), request.userPrompt());
+        return agentOrchestrator.handle(sessionId, request);
     }
 
     /**
@@ -97,14 +96,12 @@ public class ChatController {
             @ApiResponse(responseCode = "400", description = "Invalid request parameters", content = @Content)
     })
     @PostMapping
-    public ChatResult chat(@RequestBody ChatRequest request) {
-        String sessionId = resolveSessionId(request.sessionID());
+    public ChatResult chat(@RequestBody ClientChatRequest.ChatRequest request) {
+        String sessionId = resolveSessionId(request.sessionId());
         log.debug("chat sessionId={}, model={}", sessionId, request.model());
-        return agentService.handle(
+        return agentOrchestrator.handle(
                 sessionId,
-                request.model(),
-                request.userPrompt(),
-                request.workspace()
+                request
         );
     }
 
@@ -123,15 +120,9 @@ public class ChatController {
                     content = @Content)
     })
     @PostMapping("/approve")
-    public ChatResult approve(@RequestBody ApproveRequest request) {
-        String sessionId = resolveSessionId(request.sessionID());
-        log.debug("approve sessionId={}, pauseId={}, decisions={}",
-                sessionId, request.pauseId(), request.decisions());
-        return agentService.resume(
-                sessionId,
-                request.model(),
-                request.pauseId(),
-                request.decisions()
+    public ChatResult approve(@RequestBody ClientChatRequest.ApproveRequest request) {
+        return agentOrchestrator.resume(
+                request
         );
     }
 
@@ -149,8 +140,8 @@ public class ChatController {
             )
     )
     @PostMapping(path = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ChatResponse stream(@RequestBody ChatRequest request) {
-        String sessionId = resolveSessionId(request.sessionID());
+    public ChatResponse stream(@RequestBody ClientChatRequest.ChatRequest request) {
+        String sessionId = resolveSessionId(request.sessionId());
         log.info("stream chat requested, sessionId={}, model={}", sessionId, request.model());
         // TODO: push the token stream using SseEmitter / StreamingResponseBody
         return null;

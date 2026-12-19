@@ -1,19 +1,54 @@
-server:
-  port: 8080
+#server:
+#  port: 8080
 
 spring:
+  application:
+    name: spring-ai-example
+  cache:
+    type: redis
+    redis:
+      time-to-live: 36000m          # 缓存默认过期时间
+  datasource:
+    url: jdbc:h2:file:./data/spring-ai-data;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    driver-class-name: org.h2.Driver
+    username: root
+    password: root
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+      settings:
+        trace: false
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password: password
+      database: 1
   docker:
     compose:
       enabled: false
-  application:
-    name: spring-ai-example
   ai:
+    chat:
+      client:
+        observations:
+          log-prompt: true       # 记录 ChatClient 请求
+          log-completion: true   # 记录 ChatClient 响应
+      observations:
+        log-prompt: true         # 记录 ChatModel 层请求
+        log-completion: true
     deepseek:
       #      base-url: ${API_KEY_BASE_URL}
       #      api-key: ${OPENAI_API_KEY}
-      api-key: aString
+      api-key: "**********"
       chat:
         model: deepseek-flash # default model
+        temperature: 0.7
+#        thinking:
 #    openai:
 #      api-key: ${OPENAI_API_KEY}
 #      chat:
@@ -25,7 +60,23 @@ spring:
 #        options:
 #          model: qwen2.5:7b
 
-agent:
-  repo-root: /data/sandbox/repo            # Sandbox repository root directory
-#  pending-ttl-minutes: 300                  # wita confirm out-time
 
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  #    enabled: true
+  swagger-ui:
+    path: /swagger-ui.html
+    #    enabled: true
+    #    operationsSorter: method
+    #    tagsSorter: alpha
+    displayRequestDuration: true
+    filter: true
+  info:
+    title: Spring AI Example API Doc
+    version: 1.0.0
+    description: API documentation for the Agent Chat service
+
+#logging:
+#  level:
+#    root: debug

@@ -1,37 +1,37 @@
 package com.crow.example.common.decorator;
 
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
 
-@Schema(
-        name = "ChatResult",
-        description = "Conversation results: Answer=final answer, PendingApproval=operation requiring manual confirmation",
-        oneOf = {ChatResult.Answer.class, ChatResult.PendingApproval.class}
-)
-public sealed interface ChatResult permits ChatResult.Answer, ChatResult.PendingApproval {
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
+@JsonSubTypes({
+        @JsonSubTypes.Type(value = ChatResult.Answer.class, name = "answer"),
+        @JsonSubTypes.Type(value = ChatResult.PendingApproval.class, name = "pending"),
+        @JsonSubTypes.Type(value = ChatResult.Failed.class, name = "failed")
+})
+@Schema(name = "ChatResult", description = "Answer | PendingApproval | Failed",
+        oneOf = {ChatResult.Answer.class, ChatResult.PendingApproval.class, ChatResult.Failed.class})
+public sealed interface ChatResult permits ChatResult.Answer, ChatResult.PendingApproval, ChatResult.Failed {
 
-//    @Schema(description = "Token usage of this turn")
-//    Usage usage();
+    String sessionId();
+    Integer totalToken();
 
-    @Schema(name = "Answer", description = "Agent's final answer")
-    record Answer(
-            @Schema(description = "Session ID") String sessionId,
-            @Schema(description = "Answer text") String text
-    ) implements ChatResult { }
+    @Schema(name = "Answer")
+    record Answer(String sessionId, String text, Integer totalToken,
+                  List<ToolCallView> executedTools) implements ChatResult {}
 
-    @Schema(name = "PendingApproval", description = "Agent is paused, waiting for user confirmation of the operation")
-    record PendingApproval(
-            @Schema(description = "Session ID") String sessionId,
-            @Schema(description = "Pause point ID, used to call /chat/approve") String pauseId,
-            @Schema(description = "List of tool calls to be confirmed") List<PendingCall> calls
-    ) implements ChatResult { }
+    @Schema(name = "PendingApproval")
+    record PendingApproval(String sessionId, String pauseId, List<PendingCall> calls,
+                           Integer totalToken, String expiresAt) implements ChatResult {}
 
-    @Schema(name = "PendingCall", description = "Single pending tool call")
-    record PendingCall(
-            @Schema(description = "Decision key, corresponding to the key of ApproveRequest.decisions") String key,
-            @Schema(description = "Tool Name") String toolName,
-            @Schema(description = "Tool parameters (JSON string)") String arguments,
-            @Schema(description = "Whether manual confirmation is required") boolean needsConfirmation
-    ) { }
+    @Schema(name = "Failed")
+    record Failed(String sessionId, String code, String message, Integer totalToken) implements ChatResult {}
+
+    record PendingCall(String key, String toolName, String arguments,
+                       boolean needsConfirmation, String riskHint) {}
+
+    record ToolCallView(String toolName, String status, Long durationMs) {}
 }
